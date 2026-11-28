@@ -5,11 +5,17 @@
 //          in the session tags its jobs and resume history with the session.
 //   end    (SessionEnd):   cancel the session's unfinished agy jobs, so closing
 //          Claude Code does not leave agy running, and spending quota, unattended.
+//   prompt (UserPromptSubmit): when the review gate is on, snapshot the working
+//          tree at the start of the turn. Prints nothing (stdout would be added
+//          to Claude's context).
+//   stop   (Stop): when the review gate is on and the turn changed files, have
+//          agy review that turn's changes and block the stop on real problems.
 
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 
+import { recordTurnStart, runGate } from "./lib/gate.mjs";
 import { cancelJob } from "./lib/jobs.mjs";
 import { allStateDirs, TERMINAL_STATUSES, Workspace } from "./lib/state.mjs";
 
@@ -73,6 +79,13 @@ try {
   if (mode === "reap") await reap(JSON.parse(process.argv[3] ?? "[]"));
   else if (mode === "start") onStart(readInput());
   else if (mode === "end") onEnd(readInput());
+  else if (mode === "prompt") {
+    const input = readInput();
+    recordTurnStart(new Workspace(input.cwd || process.cwd()), input.session_id ?? null);
+  } else if (mode === "stop") {
+    const decision = await runGate(readInput());
+    if (decision) process.stdout.write(`${JSON.stringify(decision)}\n`);
+  }
 } catch (error) {
   // A hook failure must never break the user's session; report and move on.
   process.stderr.write(`agy session hook (${mode}) failed: ${error?.message ?? error}\n`);

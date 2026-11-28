@@ -1,5 +1,5 @@
 {
-  "description": "Ties agy jobs to the Claude Code session: exports the session id at start and cancels the session's unfinished agy jobs when it ends.",
+  "description": "Ties agy jobs to the Claude Code session (exports the session id, cancels unfinished jobs when it ends) and runs the optional review gate (snapshot on each prompt, review the turn's changes on stop).",
   "hooks": {
     "SessionStart": [
       {
@@ -19,6 +19,28 @@
             "type": "command",
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/session-hook.mjs\" end",
             "timeout": 30
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/session-hook.mjs\" prompt",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/session-hook.mjs\" stop",
+            "timeout": 900
           }
         ]
       }

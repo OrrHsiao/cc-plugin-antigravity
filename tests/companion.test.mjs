@@ -7,6 +7,7 @@ import { after, before, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { normalizeArgv, parseArgs, parseDurationMs, splitArgs } from "../plugins/agy/scripts/lib/args.mjs";
+import { snapshotTree } from "../plugins/agy/scripts/lib/git.mjs";
 import { rewriteFileLinks } from "../plugins/agy/scripts/lib/render.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -422,8 +423,162 @@ describe("companion end to end (fake agy)", () => {
     assert.equal(hook("start", "{}").status, 0);
   });
 
+  test("review gate: reviews only the turn's changes, blocks at most twice, never traps the user", () => {
+    const S = "gate-session";
+    // Anything UserPromptSubmit prints becomes Claude context, so it must print nothing.
+    const prompt = () => {
+      const res = hook("prompt", { session_id: S, cwd: repo, prompt: "do it" });
+      assert.equal(res.status, 0, res.stderr);
+      assert.equal(res.stdout, "");
+      return res;
+    };
+    const stop = (extraEnv = {}, msg = "I changed things.") =>
+      hook("stop", { session_id: S, cwd: repo, last_assistant_message: msg }, extraEnv);
+    const calls = () => fs.readFileSync(log, "utf8").trim().split("\n").length;
+    const turnFile = path.join(repo, "turn.js");
+    const earlierFile = path.join(repo, "earlier.js");
+    try {
+      // Off by default: changed files never reach agy.
+      assert.equal(JSON.parse(run(["setup", "--json"]).stdout).reviewGate, false);
+      prompt();
+      fs.writeFileSync(earlierFile, "export const earlier = 1;\n"); // uncommitted before the gate turns on
+      let n = calls();
+      assert.equal(stop().stdout, "");
+      assert.equal(calls(), n);
+
+      const on = JSON.parse(run(["setup", "--json", "--enable-review-gate"], { extraEnv: { AGY_COMPANION_SESSION_ID: S } }).stdout);
+      assert.equal(on.reviewGate, true);
+      assert.equal(on.reviewGateChange, "enabled");
+
+      // A turn that changes nothing never calls agy.
+      prompt();
+      n = calls();
+      assert.equal(stop().stdout, "");
+      assert.equal(calls(), n);
+
+      // A turn that changes a file: agy sees only that turn's diff, read-only, and the stop is blocked.
+      prompt();
+      fs.writeFileSync(turnFile, "export const turn = 2;\n");
+      let out = JSON.parse(stop({}, "Added turn.js.").stdout);
+      assert.equal(out.decision, "block");
+      assert.match(out.reason, /round 1 of 2/);
+      assert.match(out.reason, /\[HIGH\] Off by one/);
+      const call = lastCall();
+      assert.match(call.prompt, /export const turn = 2;/);
+      assert.ok(!call.prompt.includes("earlier = 1"), "changes from before the turn are not reviewed");
+      assert.match(call.prompt, /Added turn\.js\./);
+      assert.ok(settingsArg(call).permissions.deny.includes("write_file(*)"));
+      assert.equal(git("diff", "--cached", "--name-only").stdout, "", "snapshots must not touch the real index");
+
+      // Claude answers without changing anything (explains why): let through, no second review.
+      n = calls();
+      out = JSON.parse(stop({}, "The user asked for this exact code.").stdout);
+      assert.equal(out.decision, undefined);
+      assert.match(out.systemMessage, /no further changes after the review/);
+      assert.equal(calls(), n);
+
+      // Still flagged after a "fix": blocked once more, then let through.
+      fs.writeFileSync(turnFile, "export const turn = 3;\n");
+      assert.match(JSON.parse(stop().stdout).reason, /round 2 of 2/);
+      fs.writeFileSync(turnFile, "export const turn = 4;\n");
+      out = JSON.parse(stop().stdout);
+      assert.equal(out.decision, undefined);
+      assert.match(out.systemMessage, /after 2 rounds/);
+
+      // An approving review lets Claude stop, with a note.
+      prompt();
+      fs.writeFileSync(turnFile, "// GATE_APPROVE\n");
+      out = JSON.parse(stop().stdout);
+      assert.equal(out.decision, undefined);
+      assert.match(out.systemMessage, /no blocking issues/);
+
+      // A review without usable structured output is reported, not mistaken for "no issues".
+      prompt();
+      fs.writeFileSync(turnFile, "// GATE_GARBAGE\n");
+      out = JSON.parse(stop().stdout);
+      assert.equal(out.decision, undefined);
+      assert.match(out.systemMessage, /no usable review result/);
+
+      // A failed snapshot at the start of a turn wipes the previous turn's record
+      // instead of letting Stop reuse it.
+      prompt();
+      fs.writeFileSync(path.join(repo, "blocked.js"), "export const blockedAgain = 1;\n"); // a diff free of fake-agy markers
+      assert.equal(JSON.parse(stop().stdout).decision, "block");
+      const unreadable = path.join(repo, "unreadable.txt");
+      fs.writeFileSync(unreadable, "x");
+      fs.chmodSync(unreadable, 0o000);
+      try {
+        prompt(); // git add fails on the unreadable file, so there is no snapshot
+        n = calls();
+        assert.equal(stop().stdout, "", "no base for this turn: nothing to review, no stale message");
+        assert.equal(calls(), n);
+      } finally {
+        fs.chmodSync(unreadable, 0o644);
+        fs.rmSync(unreadable);
+      }
+
+      // agy failing never traps the user.
+      prompt();
+      fs.writeFileSync(turnFile, "export const broken = 1;\n");
+      out = JSON.parse(stop({ AGY_BIN: path.join(tmp, "missing-agy") }).stdout);
+      assert.equal(out.decision, undefined);
+      assert.match(out.systemMessage, /could not run/);
+
+      // Off again; turn records are dropped.
+      const off = JSON.parse(run(["setup", "--json", "--disable-review-gate"]).stdout);
+      assert.equal(off.reviewGate, false);
+      assert.ok(!fs.existsSync(path.join(off.stateDir, "gate")));
+      prompt();
+      fs.writeFileSync(turnFile, "export const off = 1;\n");
+      n = calls();
+      assert.equal(stop().stdout, "");
+      assert.equal(calls(), n);
+    } finally {
+      fs.rmSync(turnFile, { force: true });
+      fs.rmSync(earlierFile, { force: true });
+      fs.rmSync(path.join(repo, "blocked.js"), { force: true });
+      run(["setup", "--json", "--disable-review-gate"]);
+    }
+  });
+
+  test("the review gate cannot be enabled outside a git repository", () => {
+    const plain = fs.mkdtempSync(path.join(tmp, "plain-"));
+    const res = run(["setup", "--json", "--enable-review-gate"], { cwd: plain });
+    assert.equal(res.code, 2);
+    assert.match(res.stdout, /needs a git repository/);
+  });
+
   test("state ignores another plugin's CLAUDE_PLUGIN_DATA", () => {
     const report = JSON.parse(run(["setup", "--json"], { extraEnv: { AGY_COMPANION_HOME: "" } }).stdout);
     assert.ok(!report.stateDir.includes("codex-openai-codex"), report.stateDir);
+  });
+});
+
+describe("snapshots", () => {
+  test("never break a split-index repository's real index", () => {
+    // Regression: a plain `git add` on a copy of a split index writes a new
+    // shared index and expires the one the real index still points to.
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agy-split-"));
+    const g = (...args) => spawnSync("git", args, { cwd: dir, encoding: "utf8" });
+    try {
+      g("init", "-q");
+      g("config", "core.splitIndex", "true");
+      g("config", "splitIndex.sharedIndexExpire", "now");
+      for (let i = 0; i < 30; i++) fs.writeFileSync(path.join(dir, `f${i}.txt`), `${i}\n`);
+      g("add", ".");
+      g("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init");
+      for (let i = 0; i < 25; i++) fs.writeFileSync(path.join(dir, `f${i}.txt`), "changed\n");
+      for (let i = 0; i < 40; i++) fs.writeFileSync(path.join(dir, `u${i}.txt`), "new\n");
+      g("add", "f1.txt");
+      const before = g("diff", "--cached", "--name-only").stdout;
+      const tree = snapshotTree(dir);
+      assert.match(tree, /^[0-9a-f]{40,64}$/);
+      const status = g("status", "--short");
+      assert.equal(status.status, 0, status.stderr);
+      assert.equal(g("diff", "--cached", "--name-only").stdout, before);
+      assert.equal(snapshotTree(dir), tree, "same working tree, same snapshot");
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

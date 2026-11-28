@@ -7,6 +7,8 @@
 //   SLEEP_2S       -> take two seconds, then succeed
 //   WRITE          -> report a write_file and a run_command tool step
 //   DENIED         -> report a soft-denied command action
+//   GATE_APPROVE   -> with --json-schema, approve with no findings
+//   GATE_GARBAGE   -> with --json-schema, return no structured output
 // and off flags: `--model bad-model` fails like an unknown model.
 
 import fs from "node:fs";
@@ -96,6 +98,15 @@ async function main() {
     tool("run_command", { CommandLine: "npm test\n  --silent" });
   }
 
+  if (args.includes("--json-schema") && prompt.includes("GATE_GARBAGE")) {
+    emit(result(conversationId, { response: "I could not produce JSON this time." }));
+    return;
+  }
+  if (args.includes("--json-schema") && prompt.includes("GATE_APPROVE")) {
+    const structured = { verdict: "approve", summary: "Looks fine.", findings: [], next_steps: [] };
+    emit(result(conversationId, { response: JSON.stringify(structured), structured_output: structured }));
+    return;
+  }
   if (args.includes("--json-schema")) {
     const structured = {
       verdict: "needs-attention",

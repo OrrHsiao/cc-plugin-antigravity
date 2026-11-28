@@ -94,6 +94,52 @@ export class Workspace {
     writeJsonAtomic(this.stateFile, state);
   }
 
+  // Settings and gate bookkeeping live in their own files, not state.json:
+  // detached workers rewrite state.json (history) whenever a job finishes, and
+  // an unlocked read-modify-write there could silently drop them.
+  config() {
+    return { reviewGate: false, ...readJson(path.join(this.stateDir, "config.json"), {}) };
+  }
+
+  setConfig(patch) {
+    const next = { ...readJson(path.join(this.stateDir, "config.json"), {}), ...patch };
+    writeJsonAtomic(path.join(this.stateDir, "config.json"), next);
+    return next;
+  }
+
+  // Review-gate bookkeeping, one file per Claude session so concurrent sessions
+  // never overwrite each other: the snapshot taken when the user's prompt
+  // arrived, the last reviewed snapshot, and how often this turn was blocked.
+  gateTurnFile(sessionId) {
+    const key = createHash("sha256").update(String(sessionId ?? "-")).digest("hex").slice(0, 16);
+    return path.join(this.stateDir, "gate", `${key}.json`);
+  }
+
+  gateTurn(sessionId) {
+    return readJson(this.gateTurnFile(sessionId), null);
+  }
+
+  setGateTurn(sessionId, turn) {
+    writeJsonAtomic(this.gateTurnFile(sessionId), { ...turn, updatedAt: new Date().toISOString() });
+    this.pruneGateTurns();
+  }
+
+  clearGateTurns() {
+    fs.rmSync(path.join(this.stateDir, "gate"), { recursive: true, force: true });
+  }
+
+  pruneGateTurns(keep = 20) {
+    const dir = path.join(this.stateDir, "gate");
+    let files = [];
+    try {
+      files = fs.readdirSync(dir).map((name) => ({ file: path.join(dir, name), mtime: fs.statSync(path.join(dir, name)).mtimeMs }));
+    } catch {
+      return;
+    }
+    files.sort((a, b) => b.mtime - a.mtime);
+    for (const { file } of files.slice(keep)) fs.rmSync(file, { force: true });
+  }
+
   // With a session id, only that session's conversations count; without one
   // (companion used outside Claude Code, or hooks disabled) the newest wins.
   lastConversation(kind, sessionId = null) {

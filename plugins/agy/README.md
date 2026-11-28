@@ -16,7 +16,7 @@ Use [Google Antigravity](https://antigravity.google/product/antigravity-cli)'s C
 | `/agy:status [job]` | Lists running and recent agy jobs for this repository. |
 | `/agy:result [job]` | Shows the output of a finished job (the latest one by default). |
 | `/agy:cancel [job]` | Stops a running job. |
-| `/agy:setup` | Checks that `agy` is installed and signed in, and offers to install it with Homebrew. |
+| `/agy:setup` | Checks that `agy` is installed and signed in, offers to install it with Homebrew, and turns the review gate on or off. |
 
 Claude can also use the `agy-rescue` subagent on its own when it is stuck or wants an independent attempt.
 
@@ -67,6 +67,23 @@ Flags:
 | `--yolo` | rescue | Pass `--dangerously-skip-permissions` to agy. Use it only for tasks you trust. |
 | `--model <slug>`, `--effort <level>` | review, adversarial-review, rescue | Pick an agy model (`agy models` lists them) and reasoning effort. |
 | `--timeout <dur>` | review, adversarial-review, rescue | Hard limit for the agy run, for example `30m`. |
+
+## Review gate (optional)
+
+When the gate is on, every time Claude finishes a turn that changed files, agy reviews exactly that turn's changes before Claude hands control back. If agy finds a real problem (a bug, a regression, code that cannot work, a security issue, or work that does not match what Claude said it did), Claude is sent back to fix it, or to explain why the finding does not apply.
+
+```text
+/agy:setup --enable-review-gate     # per repository, off by default
+/agy:setup --disable-review-gate
+```
+
+- Turns that change no files never call agy. The plugin snapshots the working tree when you send a prompt and again when Claude stops, using a throwaway git index, so your real index is never touched.
+- Only that turn's changes are reviewed, not earlier uncommitted work.
+- The review is read-only, with the same restrictions as `/agy:review`.
+- A turn is blocked at most twice. If Claude answers a block without changing any file, it is allowed to stop without a second review, and you see its explanation.
+- If agy fails or takes longer than 14 minutes, Claude is allowed to stop and you get a note. The gate never traps you.
+- Each review costs agy quota and adds some time to every turn that changes files, usually 30 to 60 seconds.
+- Limits: the gate sees the whole working tree, so two Claude Code sessions working in the same checkout see each other's edits (give each session its own `git worktree`). Uncommitted edits inside a submodule are not detected. Very large untracked files slow down the snapshot; if it takes more than 10 seconds, that turn is not reviewed.
 
 ## How it works
 

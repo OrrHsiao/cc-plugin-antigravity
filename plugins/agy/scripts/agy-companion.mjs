@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // agy companion: the single entry point the agy Claude Code plugin calls.
 //
-//   setup [--json]
+//   setup [--json] [--enable-review-gate|--disable-review-gate]
 //   task [--background|--wait] [--read-only] [--resume [id]|--fresh] [--model m] [--effort e]
 //        [--timeout 30m] [--yolo] [task text...]          (task text may also come on stdin)
 //   review [--background|--wait] [--base ref] [--scope auto|working-tree|branch]
@@ -20,7 +20,8 @@ import { fileURLToPath } from "node:url";
 
 import { isConversationId, normalizeArgv, parseArgs, parseDurationMs, splitArgsWithOffsets, UsageError } from "./lib/args.mjs";
 import { probeAgy, restrictedSettings, SettingsError } from "./lib/agy.mjs";
-import { collectReviewContext } from "./lib/git.mjs";
+import { recordTurnStart } from "./lib/gate.mjs";
+import { collectReviewContext, isGitRepo } from "./lib/git.mjs";
 import { cancelJob, readJobResult, runWorker, startJob, waitForJob } from "./lib/jobs.mjs";
 import { formatDuration, formatTokens } from "./lib/render.mjs";
 import { currentSessionId, TERMINAL_STATUSES, Workspace } from "./lib/state.mjs";
@@ -325,7 +326,23 @@ function cmdResumeCandidate(argv) {
 // ---------------------------------------------------------------- setup
 
 function cmdSetup(argv) {
-  const { flags } = parseArgs(argv, { booleans: ["json"] });
+  const { flags } = parseArgs(argv, { booleans: ["json", "enable-review-gate", "disable-review-gate"] });
+  if (flags["enable-review-gate"] && flags["disable-review-gate"]) {
+    throw new UsageError("Pass only one of --enable-review-gate and --disable-review-gate.");
+  }
+  const workspace = new Workspace(process.cwd());
+  let gateChange = null;
+  if (flags["enable-review-gate"] && !isGitRepo(workspace.root)) {
+    throw new UsageError("The review gate needs a git repository: it compares snapshots of the working tree.");
+  }
+  if (flags["enable-review-gate"] || flags["disable-review-gate"]) {
+    workspace.setConfig({ reviewGate: Boolean(flags["enable-review-gate"]) });
+    workspace.clearGateTurns(); // never carry turn state across an off/on switch
+    // Start tracking the current turn right away instead of from the next prompt.
+    if (flags["enable-review-gate"]) recordTurnStart(workspace, currentSessionId());
+    gateChange = flags["enable-review-gate"] ? "enabled" : "disabled";
+  }
+  const reviewGate = workspace.config().reviewGate;
   const agy = probeAgy();
   const brew = spawnSync("sh", ["-c", "command -v brew"], { encoding: "utf8" }).status === 0;
   const nodeMajor = Number(process.versions.node.split(".")[0]);
@@ -347,7 +364,9 @@ function cmdSetup(argv) {
     agy: { found: agy.found, path: agy.path, version: agy.version, authenticated: agy.authenticated, modelCount: agy.models.length, detail: agy.detail },
     brewAvailable: brew,
     installCommand: brew ? "brew install --cask antigravity-cli" : null,
-    stateDir: new Workspace(process.cwd()).stateDir,
+    stateDir: workspace.stateDir,
+    reviewGate,
+    reviewGateChange: gateChange,
     nextSteps
   };
   if (flags.json) return out(JSON.stringify(report, null, 2)), 0;
@@ -359,6 +378,10 @@ function cmdSetup(argv) {
       `- agy CLI: ${agy.found ? `${agy.path ?? "agy"} (${agy.version})` : "not found"} ${mark(agy.found)}`,
       `- Signed in: ${agy.authenticated ? `yes (${agy.models.length} models available)` : agy.found ? "no" : "-"} ${mark(agy.authenticated)}`,
       ...(agy.detail && !ready ? [`- Detail: ${agy.detail}`] : []),
+      `- Review gate for this repository: ${reviewGate ? "on" : "off"}${gateChange ? ` (just ${gateChange})` : ""}` +
+        (reviewGate
+          ? ". When Claude ends a turn that changed files, agy reviews those changes and can send Claude back to fix them."
+          : ". Turn it on with `/agy:setup --enable-review-gate`."),
       "",
       ready ? "Ready. Try `/agy:review` or `/agy:rescue <task>`." : nextSteps.map((s) => `- ${s}`).join("\n")
     ].join("\n")

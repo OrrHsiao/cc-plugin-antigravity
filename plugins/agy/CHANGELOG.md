@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.0
+
+- Optional review gate (`/agy:setup --enable-review-gate`, per repository, off by default). When Claude ends a turn that changed files, agy reviews that turn's changes, read-only, and can send Claude back to fix real problems, at most twice per turn. Turns without file changes never call agy.
+
 ## 0.2.0
 
 - `/agy:adversarial-review`: read-only adversarial review that challenges design choices, tradeoffs, hidden assumptions, and hard-to-detect failure modes.
