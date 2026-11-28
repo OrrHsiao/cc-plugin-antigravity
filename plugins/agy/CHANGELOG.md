@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
 
 - `/agy:status --wait [--timeout <dur>]`: wait for a job (by default the newest unfinished one) to finish, then show its output.
 
