@@ -6,6 +6,8 @@
 //        [--timeout 30m] [--yolo] [task text...]          (task text may also come on stdin)
 //   review [--background|--wait] [--base ref] [--scope auto|working-tree|branch]
 //          [--model m] [--effort e] [focus text...]
+//   adversarial-review [--background|--wait] [--base ref] [--scope auto|working-tree|branch]
+//                      [--model m] [--effort e] [focus text...]
 //   status [job-id] [--all] [--json]
 //   result [job-id]
 //   cancel [job-id]
@@ -152,7 +154,7 @@ async function cmdTask(argv) {
 
 // ---------------------------------------------------------------- review
 
-async function cmdReview(argv) {
+async function runReview(argv, { variant, templateFile, title, summaryPrefix }) {
   // `--stdin-args`: the slash command passes $ARGUMENTS through a quoted heredoc,
   // so backticks, quotes and `$` in the focus text never reach a shell.
   let tokens = argv;
@@ -182,7 +184,7 @@ async function cmdReview(argv) {
     return 0;
   }
 
-  const template = fs.readFileSync(path.join(PLUGIN_ROOT, "prompts", "review.md"), "utf8");
+  const template = fs.readFileSync(path.join(PLUGIN_ROOT, "prompts", templateFile), "utf8");
   const contextText = context.sections.map((s) => `### ${s.title}\n\`\`\`\n${s.body}\n\`\`\``).join("\n\n");
   const fill = {
     "{{TARGET}}": context.label,
@@ -197,10 +199,12 @@ async function cmdReview(argv) {
   const request = {
     kind: "review",
     sessionId: currentSessionId(),
+    variant,
+    title,
     cwd: workspace.root,
     prompt,
     target: context.label,
-    summary: `review ${context.label}${focus ? `: ${focus}` : ""}`.slice(0, 120),
+    summary: `${summaryPrefix} ${context.label}${focus ? `: ${focus}` : ""}`.slice(0, 120),
     model: runtime.model,
     effort: runtime.effort,
     timeoutMs: runtime.timeoutMs,
@@ -208,6 +212,24 @@ async function cmdReview(argv) {
     jsonSchemaPath: path.join(PLUGIN_ROOT, "schemas", "review-output.schema.json")
   };
   return dispatchJob(workspace, "review", request, { background: Boolean(flags.background), waitMs: runtime.waitMs });
+}
+
+function cmdReview(argv) {
+  return runReview(argv, {
+    variant: "review",
+    templateFile: "review.md",
+    title: "Antigravity review",
+    summaryPrefix: "review"
+  });
+}
+
+function cmdAdversarialReview(argv) {
+  return runReview(argv, {
+    variant: "adversarial",
+    templateFile: "adversarial-review.md",
+    title: "Antigravity adversarial review",
+    summaryPrefix: "adversarial review"
+  });
 }
 
 // ---------------------------------------------------------------- status / result / cancel
@@ -350,6 +372,7 @@ const COMMANDS = {
   setup: cmdSetup,
   task: cmdTask,
   review: cmdReview,
+  "adversarial-review": cmdAdversarialReview,
   status: cmdStatus,
   result: cmdResult,
   cancel: cmdCancel,

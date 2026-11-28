@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- `/agy:adversarial-review`: read-only adversarial review that challenges design choices, tradeoffs, hidden assumptions, and hard-to-detect failure modes.
+- Jobs belong to the Claude Code session that started them. When the session ends (but not on `/clear`), its unfinished agy jobs are canceled instead of running on unattended.
+- `/agy:rescue` only offers to continue a task from the current session; an explicit `--resume` still falls back to the repository's latest task.
+- State now always lives in `~/.cache/cc-plugin-antigravity`.
+
 ## 0.1.0
 
 First release.

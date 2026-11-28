@@ -244,6 +244,36 @@ describe("companion end to end (fake agy)", () => {
     git("checkout", "-q", main);
   });
 
+  test("adversarial-review uses the adversarial template, review permissions/schema, and renders its own heading", () => {
+    fs.writeFileSync(path.join(repo, "a.js"), fs.readFileSync(path.join(repo, "a.js"), "utf8").replace("let s = 0", "let s = 2"));
+    try {
+      const res = run(["adversarial-review", "--stdin-args"], { input: "challenge the retry assumptions\n" });
+      assert.equal(res.code, 0, res.stdout + res.stderr);
+      const call = lastCall();
+      assert.ok(call.args.includes("--json-schema"));
+      assert.match(call.args[call.args.indexOf("--json-schema") + 1], /review-output\.schema\.json$/);
+      const deny = settingsArg(call).permissions.deny;
+      for (const rule of ["write_file(*)", "command(*)", "read_url(*)"]) assert.ok(deny.includes(rule), rule);
+      assert.match(call.prompt, /adversarial code reviewer/i);
+      assert.match(call.prompt, /Adversarially review this change:/);
+      assert.match(call.prompt, /User focus \(weight this heavily\): challenge the retry assumptions/);
+      assert.ok(!/\{\{[A-Z_]+\}\}/.test(call.prompt), "all template placeholders must be filled");
+      assert.match(res.stdout, /^# Antigravity adversarial review: uncommitted changes on /m);
+      assert.match(res.stdout, /Verdict:\*\* ⚠️ needs attention/);
+
+      const jobId = res.stdout.match(/job `([^`]+)`/)[1];
+      assert.ok(jobId.startsWith("review-"), jobId);
+      const status = JSON.parse(run(["status", jobId, "--json"]).stdout);
+      assert.equal(status.kind, "review");
+      const stateDir = JSON.parse(run(["setup", "--json"]).stdout).stateDir;
+      const req = JSON.parse(fs.readFileSync(path.join(stateDir, "jobs", jobId, "request.json"), "utf8"));
+      assert.equal(req.variant, "adversarial");
+      assert.match(run(["result", jobId]).stdout, /^# Antigravity adversarial review: uncommitted changes on /m);
+    } finally {
+      git("checkout", "--", "a.js");
+    }
+  });
+
   test("background job: status, cancel, result", async () => {
     const started = run(["task", "--background", "SLEEP_FOREVER"]);
     const id = started.stdout.match(/job `([^`]+)`/)[1];

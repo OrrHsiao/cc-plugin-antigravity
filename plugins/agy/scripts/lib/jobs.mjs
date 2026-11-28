@@ -193,7 +193,7 @@ export async function runWorker(jobDir) {
   const job = workspace.readJob(id);
   const rendered =
     request.kind === "review"
-      ? renderReview(outcome, { root: workspace.root, job, error, target: request.target })
+      ? renderReview(outcome, { root: workspace.root, job, error, target: request.target, title: request.title })
       : renderTaskResult(outcome, { root: workspace.root, job, error, readOnly: Boolean(request.permissionProfile) });
   fs.writeFileSync(path.join(jobDir, "result.md"), rendered, "utf8");
   writeJsonAtomic(path.join(jobDir, "result.json"), {
