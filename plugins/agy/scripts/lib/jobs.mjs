@@ -75,7 +75,8 @@ function groupAlive(pid) {
 }
 
 // Returns { ok, job, message }. `ok` means the job ended up canceled.
-export async function cancelJob(workspace, id) {
+// graceMs: how long agy gets to stop cleanly before the process group is killed.
+export async function cancelJob(workspace, id, { graceMs = 15_000 } = {}) {
   const job = workspace.readJob(id);
   if (!job) return { ok: false, message: `No job \`${id}\`.` };
   if (TERMINAL_STATUSES.has(job.status)) return { ok: false, job, message: `Job \`${id}\` already ${job.status}.` };
@@ -84,7 +85,7 @@ export async function cancelJob(workspace, id) {
   const ours = pid && (job.pid ? isWorkerProcess(pid, id) : true);
   if (ours) {
     signalGroup(pid, "SIGTERM");
-    await waitForJob(workspace, id, 15_000);
+    await waitForJob(workspace, id, graceMs);
     // agy or its children may ignore SIGTERM; nothing in the group may outlive a cancel.
     if (groupAlive(pid)) signalGroup(pid, "SIGKILL");
   }
@@ -208,6 +209,7 @@ export async function runWorker(jobDir) {
     workspace.rememberConversation(request.kind, {
       conversationId: outcome.conversationId,
       jobId: id,
+      sessionId: request.sessionId ?? null,
       summary: request.summary ?? ""
     });
   }

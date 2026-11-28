@@ -69,6 +69,8 @@ All commands go through one zero-dependency Node script, `plugins/agy/scripts/ag
 
 **Every run is a job.** A detached worker process runs agy and records its events, its result, and the conversation id. A foreground command waits for up to about 9 minutes (Claude Code caps a single shell command at 10). If agy is still working after that, the command hands the job off instead of failing, and `/agy:result` picks it up later.
 
+**Jobs belong to your Claude Code session.** Session hooks tag every job with the session that started it. When the session ends, its unfinished agy jobs are canceled, so agy does not keep running and spending quota after you close Claude Code. `/clear` does not cancel them; they stay reachable through `/agy:status` and `/agy:result`. `/agy:rescue` only offers to continue a task started in the current session; an explicit `--resume` falls back to the repository's latest task.
+
 **Permissions.**
 
 - `/agy:review` passes deny rules through `--settings`, which last for that one session: `write_file(*)`, `command(*)`, `mcp(*)`, and browser and web access. agy applies deny rules in every permission mode, so the review cannot change your workspace even if your agy settings use `always-proceed`.
@@ -76,7 +78,7 @@ All commands go through one zero-dependency Node script, `plugins/agy/scripts/ag
 - `--read-only` applies the review restrictions to a task, except web reading.
 - When the plugin restricts a run, it carries over your own `deny` and `ask` rules from `~/.gemini/antigravity-cli/settings.json`, so a restricted run is never looser than your configuration.
 
-**State** (jobs, results, last conversation per repository) is kept in the plugin's data directory, or in `~/.cache/cc-plugin-antigravity` as a fallback. Set `AGY_COMPANION_HOME` to put it somewhere else. Set `AGY_BIN` to use an `agy` that is not on your `PATH`.
+**State** (jobs, results, recent conversations per repository) is kept in `~/.cache/cc-plugin-antigravity`. Set `AGY_COMPANION_HOME` to put it somewhere else. Set `AGY_BIN` to use an `agy` that is not on your `PATH`.
 
 ## Development
 

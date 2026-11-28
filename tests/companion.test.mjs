@@ -11,6 +11,7 @@ import { rewriteFileLinks } from "../plugins/agy/scripts/lib/render.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const COMPANION = path.join(HERE, "..", "plugins", "agy", "scripts", "agy-companion.mjs");
+const SESSION_HOOK = path.join(HERE, "..", "plugins", "agy", "scripts", "session-hook.mjs");
 const FAKE_AGY = path.join(HERE, "fake-agy.mjs");
 
 describe("args", () => {
@@ -103,8 +104,10 @@ describe("companion end to end (fake agy)", () => {
       path.join(home, ".gemini", "antigravity-cli", "settings.json"),
       JSON.stringify({ permissions: { deny: ["read_file(secrets/)"], allow: ["command(git)"] } })
     );
+    // Tests may themselves run inside a Claude Code session that has the plugin installed.
+    const { AGY_COMPANION_SESSION_ID: _ignored, ...inherited } = process.env;
     env = {
-      ...process.env,
+      ...inherited,
       HOME: home,
       AGY_BIN: FAKE_AGY,
       AGY_COMPANION_HOME: path.join(tmp, "state"),
@@ -330,6 +333,60 @@ describe("companion end to end (fake agy)", () => {
     assert.equal(job.status, "failed");
     assert.match(job.error, /exited without recording/);
     assert.match(run(["cancel", id]).stdout, /already failed/);
+  });
+
+  const hook = (mode, input, extraEnv = {}) =>
+    spawnSync(process.execPath, [SESSION_HOOK, mode], {
+      cwd: repo,
+      input: typeof input === "string" ? input : JSON.stringify(input),
+      encoding: "utf8",
+      env: { ...env, ...extraEnv },
+      timeout: 60_000
+    });
+
+  test("SessionStart exports the session id for later Bash commands", () => {
+    const envFile = path.join(tmp, "claude-env.sh");
+    fs.writeFileSync(envFile, "");
+    const res = hook("start", { session_id: "sess-'quoted'" }, { CLAUDE_ENV_FILE: envFile });
+    assert.equal(res.status, 0, res.stderr);
+    const sourced = spawnSync("sh", ["-c", '. "$1"; printf %s "$AGY_COMPANION_SESSION_ID"', "sh", envFile], { encoding: "utf8" });
+    assert.equal(sourced.stdout, "sess-'quoted'");
+  });
+
+  test("resume offers only the current session's task; explicit --resume falls back to the repository's latest", () => {
+    const s1 = { AGY_COMPANION_SESSION_ID: "session-one" };
+    const s2 = { AGY_COMPANION_SESSION_ID: "session-two" };
+    const other = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+    run(["task", "--resume", other, "from session one"], { extraEnv: s1 });
+    assert.equal(JSON.parse(run(["resume-candidate", "--json"], { extraEnv: s2 }).stdout).available, false);
+    assert.equal(JSON.parse(run(["resume-candidate", "--json"], { extraEnv: s1 }).stdout).conversationId, other);
+    run(["task", "--resume", "continue it"], { extraEnv: s2 });
+    const call = lastCall();
+    assert.equal(call.args[call.args.indexOf("--conversation") + 1], other);
+  });
+
+  test("SessionEnd cancels only that session's unfinished jobs, and not on /clear", async () => {
+    const start = (session) =>
+      run(["task", "--background", "SLEEP_FOREVER"], { extraEnv: { AGY_COMPANION_SESSION_ID: session } }).stdout.match(/job `([^`]+)`/)[1];
+    const ending = start("session-ending");
+    const cleared = start("session-cleared");
+    const survivor = start("session-other");
+    const statusOf = (id) => JSON.parse(run(["status", id, "--json"]).stdout).status;
+    for (let i = 0; i < 40 && [ending, cleared, survivor].some((id) => statusOf(id) !== "running"); i++) await sleep(150);
+
+    assert.equal(hook("end", { session_id: "session-ending", reason: "prompt_input_exit" }).status, 0);
+    assert.equal(hook("end", { session_id: "session-cleared", reason: "clear" }).status, 0);
+    assert.equal(statusOf(ending), "canceled");
+    assert.equal(statusOf(cleared), "running");
+    assert.equal(statusOf(survivor), "running");
+    run(["cancel", cleared]);
+    run(["cancel", survivor]);
+    assert.equal(statusOf(survivor), "canceled");
+  });
+
+  test("session hooks never fail the session on bad input", () => {
+    assert.equal(hook("end", "not json").status, 0);
+    assert.equal(hook("start", "{}").status, 0);
   });
 
   test("state ignores another plugin's CLAUDE_PLUGIN_DATA", () => {

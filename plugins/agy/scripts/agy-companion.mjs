@@ -21,7 +21,7 @@ import { probeAgy, restrictedSettings, SettingsError } from "./lib/agy.mjs";
 import { collectReviewContext } from "./lib/git.mjs";
 import { cancelJob, readJobResult, runWorker, startJob, waitForJob } from "./lib/jobs.mjs";
 import { formatDuration, formatTokens } from "./lib/render.mjs";
-import { TERMINAL_STATUSES, Workspace } from "./lib/state.mjs";
+import { currentSessionId, TERMINAL_STATUSES, Workspace } from "./lib/state.mjs";
 
 const PLUGIN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const EFFORTS = new Set(["low", "medium", "high", "xhigh", "max"]);
@@ -125,7 +125,8 @@ async function cmdTask(argv) {
     if (typeof flags.resume === "string") {
       conversationId = flags.resume;
     } else {
-      const last = workspace.lastConversation("task");
+      // An explicit --resume prefers this Claude session's task, then the repository's latest.
+      const last = workspace.lastConversation("task", currentSessionId()) ?? workspace.lastConversation("task");
       if (!last) throw new UsageError("There is no previous agy task in this workspace to resume. Start a new one without --resume.");
       conversationId = last.conversationId;
     }
@@ -135,6 +136,7 @@ async function cmdTask(argv) {
 
   const request = {
     kind: "task",
+    sessionId: currentSessionId(),
     cwd: workspace.root,
     prompt,
     summary: prompt.replace(/\s+/g, " ").slice(0, 120),
@@ -194,6 +196,7 @@ async function cmdReview(argv) {
 
   const request = {
     kind: "review",
+    sessionId: currentSessionId(),
     cwd: workspace.root,
     prompt,
     target: context.label,
@@ -288,7 +291,8 @@ async function cmdCancel(argv) {
 function cmdResumeCandidate(argv) {
   const { flags } = parseArgs(argv, { booleans: ["json"] });
   const workspace = new Workspace(process.cwd());
-  const last = workspace.lastConversation("task");
+  // Only offer to continue work started in this Claude session (when known).
+  const last = workspace.lastConversation("task", currentSessionId());
   const payload = last
     ? { available: true, conversationId: last.conversationId, summary: last.summary, updatedAt: last.updatedAt, jobId: last.jobId }
     : { available: false };

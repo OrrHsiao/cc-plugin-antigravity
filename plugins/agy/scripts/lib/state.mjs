@@ -20,13 +20,31 @@ export function resolveWorkspaceRoot(cwd = process.cwd()) {
   }
 }
 
-function stateBaseDir() {
-  if (process.env.AGY_COMPANION_HOME) return process.env.AGY_COMPANION_HOME;
-  // CLAUDE_PLUGIN_DATA in a Bash environment can belong to a different plugin
-  // (other plugins' SessionStart hooks export theirs), so only accept our own.
-  const pluginData = process.env.CLAUDE_PLUGIN_DATA;
-  if (pluginData && path.basename(pluginData).startsWith("agy-")) return path.join(pluginData, "state");
-  return path.join(os.homedir(), ".cache", "cc-plugin-antigravity");
+// One fixed location. CLAUDE_PLUGIN_DATA is deliberately not used: hooks see
+// this plugin's value, but Bash commands may see another plugin's (their
+// SessionStart hooks export it), and the SessionEnd hook must find the same
+// jobs the commands created.
+export function stateBaseDir() {
+  return process.env.AGY_COMPANION_HOME || path.join(os.homedir(), ".cache", "cc-plugin-antigravity");
+}
+
+// Set by the SessionStart hook (via CLAUDE_ENV_FILE) for every Bash command in
+// the Claude Code session; absent when the companion runs outside a session.
+export function currentSessionId() {
+  return process.env.AGY_COMPANION_SESSION_ID || null;
+}
+
+// Every workspace state directory under the base, for session-wide cleanup.
+export function allStateDirs() {
+  const base = stateBaseDir();
+  try {
+    return fs
+      .readdirSync(base, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => path.join(base, entry.name));
+  } catch {
+    return [];
+  }
 }
 
 export function resolveStateDir(workspaceRoot) {
@@ -51,29 +69,35 @@ export function readJson(file, fallback = null) {
 }
 
 export class Workspace {
-  constructor(cwd = process.cwd()) {
-    this.root = resolveWorkspaceRoot(cwd);
-    this.stateDir = resolveStateDir(this.root);
+  constructor(cwd = process.cwd(), { stateDir } = {}) {
+    this.root = stateDir ? readJson(path.join(stateDir, "workspace.json"), {}).root ?? null : resolveWorkspaceRoot(cwd);
+    this.stateDir = stateDir ?? resolveStateDir(this.root);
     this.stateFile = path.join(this.stateDir, "state.json");
     this.jobsDir = path.join(this.stateDir, "jobs");
   }
 
   loadState() {
     const state = readJson(this.stateFile, null);
-    if (!state || state.version !== STATE_VERSION) return { version: STATE_VERSION, last: {} };
-    state.last ??= {};
+    if (!state || state.version !== STATE_VERSION) return { version: STATE_VERSION, history: [] };
+    if (!Array.isArray(state.history)) state.history = [];
     return state;
   }
 
-  // kind: "task" | "review"
+  // kind: "task" | "review". Newest first; each entry carries the Claude session
+  // that created it so resume can stay within the current session.
   rememberConversation(kind, entry) {
     const state = this.loadState();
-    state.last[kind] = { ...entry, updatedAt: new Date().toISOString() };
+    state.history = [
+      { kind, ...entry, updatedAt: new Date().toISOString() },
+      ...state.history.filter((h) => !(h.kind === kind && h.conversationId === entry.conversationId))
+    ].slice(0, 50);
     writeJsonAtomic(this.stateFile, state);
   }
 
-  lastConversation(kind) {
-    return this.loadState().last[kind] ?? null;
+  // With a session id, only that session's conversations count; without one
+  // (companion used outside Claude Code, or hooks disabled) the newest wins.
+  lastConversation(kind, sessionId = null) {
+    return this.loadState().history.find((h) => h.kind === kind && (!sessionId || h.sessionId === sessionId)) ?? null;
   }
 
   jobDir(id) {
@@ -86,6 +110,10 @@ export class Workspace {
     const id = `${kind}-${stamp.slice(0, 8)}-${stamp.slice(8)}-${randomBytes(2).toString("hex")}`;
     const dir = this.jobDir(id);
     fs.mkdirSync(dir, { recursive: true });
+    // Lets session cleanup map a state directory back to its workspace.
+    if (!fs.existsSync(path.join(this.stateDir, "workspace.json"))) {
+      writeJsonAtomic(path.join(this.stateDir, "workspace.json"), { root: this.root });
+    }
     writeJsonAtomic(path.join(dir, "request.json"), request);
     const job = {
       id,
@@ -95,6 +123,7 @@ export class Workspace {
       summary: request.summary ?? "",
       createdAt: new Date().toISOString(),
       pid: null,
+      sessionId: request.sessionId ?? null,
       conversationId: request.conversationId ?? null,
       progress: { toolCalls: 0, lastActivity: "starting", lastActivityAt: null }
     };
