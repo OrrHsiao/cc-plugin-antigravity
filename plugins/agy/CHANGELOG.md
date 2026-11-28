@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `/agy:adversarial-review`: read-only adversarial review that challenges design choices, tradeoffs, hidden assumptions, and hard-to-detect failure modes.
+
 ## 0.1.0
 
 First release.

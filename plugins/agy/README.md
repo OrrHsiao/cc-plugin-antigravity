@@ -11,6 +11,7 @@ Use [Google Antigravity](https://antigravity.google/product/antigravity-cli)'s C
 | Command | What it does |
 |---|---|
 | `/agy:review` | Read-only review of your uncommitted changes, or of your branch against its base. Returns findings ordered by severity with `file:line` references. |
+| `/agy:adversarial-review` | Read-only adversarial review that challenges your approach, design tradeoffs, hidden assumptions, and failure modes to find reasons not to ship yet. |
 | `/agy:rescue <task>` | Delegates a task, investigation, or fix to agy through a subagent. agy works in your repo and reports what it changed. |
 | `/agy:status [job]` | Lists running and recent agy jobs for this repository. |
 | `/agy:result [job]` | Shows the output of a finished job (the latest one by default). |
@@ -42,6 +43,10 @@ In Claude Code:
 /agy:review --base main focus on error handling
 /agy:review --background
 
+/agy:adversarial-review
+/agy:adversarial-review --base main challenge the retry and rollback strategy
+/agy:adversarial-review --background
+
 /agy:rescue the date parser fails on ISO week dates, find out why and fix it
 /agy:rescue --read-only explain how the session cache is invalidated
 /agy:rescue --resume now add tests for that fix
@@ -53,15 +58,15 @@ Flags:
 
 | Flag | Applies to | Meaning |
 |---|---|---|
-| `--background` | review, rescue | Start a job and return at once. Follow up with `/agy:status` and `/agy:result`. |
-| `--base <ref>` | review | Review `<ref>...HEAD` instead of uncommitted changes. |
-| `--scope auto\|working-tree\|branch` | review | What to review. `auto` picks uncommitted changes when there are any, otherwise the branch. |
+| `--background` | review, adversarial-review, rescue | Start a job and return at once. Follow up with `/agy:status` and `/agy:result`. |
+| `--base <ref>` | review, adversarial-review | Review `<ref>...HEAD` instead of uncommitted changes. |
+| `--scope auto\|working-tree\|branch` | review, adversarial-review | What to review. `auto` picks uncommitted changes when there are any, otherwise the branch. |
 | `--resume [conversation-id]` | rescue | Continue the previous agy task, or a specific conversation. |
 | `--fresh` | rescue | Start a new conversation. |
 | `--read-only` | rescue | Block writes, shell commands, MCP tools and browser actions. |
 | `--yolo` | rescue | Pass `--dangerously-skip-permissions` to agy. Use it only for tasks you trust. |
-| `--model <slug>`, `--effort <level>` | review, rescue | Pick an agy model (`agy models` lists them) and reasoning effort. |
-| `--timeout <dur>` | review, rescue | Hard limit for the agy run, for example `30m`. |
+| `--model <slug>`, `--effort <level>` | review, adversarial-review, rescue | Pick an agy model (`agy models` lists them) and reasoning effort. |
+| `--timeout <dur>` | review, adversarial-review, rescue | Hard limit for the agy run, for example `30m`. |
 
 ## How it works
 
@@ -71,7 +76,7 @@ All commands go through one zero-dependency Node script, `scripts/agy-companion.
 
 **Permissions.**
 
-- `/agy:review` passes deny rules through `--settings`, which last for that one session: `write_file(*)`, `command(*)`, `mcp(*)`, and browser and web access. agy applies deny rules in every permission mode, so the review cannot change your workspace even if your agy settings use `always-proceed`.
+- `/agy:review` and `/agy:adversarial-review` pass deny rules through `--settings`, which last for that one session: `write_file(*)`, `command(*)`, `mcp(*)`, and browser and web access. agy applies deny rules in every permission mode, so the review cannot change your workspace even if your agy settings use `always-proceed`.
 - `/agy:rescue` follows your own agy permission settings. Headless agy cannot ask you for approval, so it skips any action that would need it, and the output names those actions and how to allow them.
 - `--read-only` applies the review restrictions to a task, except web reading.
 - When the plugin restricts a run, it carries over your own `deny` and `ask` rules from `~/.gemini/antigravity-cli/settings.json`, so a restricted run is never looser than your configuration.

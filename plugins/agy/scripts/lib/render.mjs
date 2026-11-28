@@ -101,8 +101,8 @@ export function renderTaskResult(outcome, { root, job, error, readOnly }) {
 
 const SEVERITY_ORDER = { critical: 0, high: 1, medium: 2, low: 3 };
 
-export function renderReview(outcome, { root, job, error, target }) {
-  const lines = [`# Antigravity review: ${target}`, ""];
+export function renderReview(outcome, { root, job, error, target, title = "Antigravity review" }) {
+  const lines = [`# ${title}: ${target}`, ""];
   const structured = outcome.result?.structured_output;
 
   if (error) {
