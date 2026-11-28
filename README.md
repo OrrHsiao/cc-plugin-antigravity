@@ -30,8 +30,8 @@ Claude can also use the `agy-rescue` subagent on its own when it is stuck or wan
 In Claude Code:
 
 ```text
-/plugin marketplace add OrrHsiao/agy-plugin-cc
-/plugin install agy@agy-plugin-cc
+/plugin marketplace add OrrHsiao/cc-plugin-antigravity
+/plugin install agy@orrhsiao
 /agy:setup
 ```
 
@@ -76,7 +76,7 @@ All commands go through one zero-dependency Node script, `plugins/agy/scripts/ag
 - `--read-only` applies the review restrictions to a task, except web reading.
 - When the plugin restricts a run, it carries over your own `deny` and `ask` rules from `~/.gemini/antigravity-cli/settings.json`, so a restricted run is never looser than your configuration.
 
-**State** (jobs, results, last conversation per repository) is kept in the plugin's data directory, or in `~/.cache/agy-plugin-cc` as a fallback. Set `AGY_COMPANION_HOME` to put it somewhere else. Set `AGY_BIN` to use an `agy` that is not on your `PATH`.
+**State** (jobs, results, last conversation per repository) is kept in the plugin's data directory, or in `~/.cache/cc-plugin-antigravity` as a fallback. Set `AGY_COMPANION_HOME` to put it somewhere else. Set `AGY_BIN` to use an `agy` that is not on your `PATH`.
 
 ## Development
 

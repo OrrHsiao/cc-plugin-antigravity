@@ -26,7 +26,7 @@ function stateBaseDir() {
   // (other plugins' SessionStart hooks export theirs), so only accept our own.
   const pluginData = process.env.CLAUDE_PLUGIN_DATA;
   if (pluginData && path.basename(pluginData).startsWith("agy-")) return path.join(pluginData, "state");
-  return path.join(os.homedir(), ".cache", "agy-plugin-cc");
+  return path.join(os.homedir(), ".cache", "cc-plugin-antigravity");
 }
 
 export function resolveStateDir(workspaceRoot) {

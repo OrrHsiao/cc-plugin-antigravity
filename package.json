@@ -1,5 +1,5 @@
 {
-  "name": "agy-plugin-cc",
+  "name": "cc-plugin-antigravity",
   "version": "0.1.0",
   "private": true,
   "description": "Unofficial Claude Code plugin for Google Antigravity (agy CLI).",

@@ -6,8 +6,8 @@
     "name": "OrrHsiao",
     "url": "https://github.com/OrrHsiao"
   },
-  "homepage": "https://github.com/OrrHsiao/agy-plugin-cc",
-  "repository": "https://github.com/OrrHsiao/agy-plugin-cc",
+  "homepage": "https://github.com/OrrHsiao/cc-plugin-antigravity",
+  "repository": "https://github.com/OrrHsiao/cc-plugin-antigravity",
   "license": "MIT",
   "keywords": ["antigravity", "agy", "gemini", "code-review", "delegation"]
 }
