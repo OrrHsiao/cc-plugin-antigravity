@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
 
 - `/agy:adversarial-review`: read-only adversarial review that challenges design choices, tradeoffs, hidden assumptions, and hard-to-detect failure modes.
 - Jobs belong to the Claude Code session that started them. When the session ends (but not on `/clear`), its unfinished agy jobs are canceled instead of running on unattended.
