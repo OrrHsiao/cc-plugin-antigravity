@@ -374,8 +374,11 @@ describe("companion end to end (fake agy)", () => {
     const statusOf = (id) => JSON.parse(run(["status", id, "--json"]).stdout).status;
     for (let i = 0; i < 40 && [ending, cleared, survivor].some((id) => statusOf(id) !== "running"); i++) await sleep(150);
 
+    const started = Date.now();
     assert.equal(hook("end", { session_id: "session-ending", reason: "prompt_input_exit" }).status, 0);
+    assert.ok(Date.now() - started < 2_000, "SessionEnd must return quickly; Claude Code does not wait for it");
     assert.equal(hook("end", { session_id: "session-cleared", reason: "clear" }).status, 0);
+    for (let i = 0; i < 60 && statusOf(ending) !== "canceled"; i++) await sleep(150);
     assert.equal(statusOf(ending), "canceled");
     assert.equal(statusOf(cleared), "running");
     assert.equal(statusOf(survivor), "running");

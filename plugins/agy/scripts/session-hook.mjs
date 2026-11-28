@@ -6,7 +6,9 @@
 //   end    (SessionEnd):   cancel the session's unfinished agy jobs, so closing
 //          Claude Code does not leave agy running, and spending quota, unattended.
 
+import { spawn } from "node:child_process";
 import fs from "node:fs";
+import { fileURLToPath } from "node:url";
 
 import { cancelJob } from "./lib/jobs.mjs";
 import { allStateDirs, TERMINAL_STATUSES, Workspace } from "./lib/state.mjs";
@@ -33,25 +35,44 @@ function onStart(input) {
   fs.appendFileSync(envFile, `export AGY_COMPANION_SESSION_ID=${shellQuote(input.session_id)}\n`, "utf8");
 }
 
-async function onEnd(input) {
+// Claude Code does not wait for SessionEnd hooks while it exits, so the hook
+// only signals and hands the rest (grace period, SIGKILL, status) to a
+// detached reaper that outlives the session.
+function onEnd(input) {
   if (!input.session_id || KEEP_JOBS_ON_REASONS.has(input.reason)) return;
-  const cancels = [];
+  const targets = [];
   for (const stateDir of allStateDirs()) {
     const workspace = new Workspace(undefined, { stateDir });
     for (const job of workspace.listJobs()) {
-      if (job.sessionId === input.session_id && !TERMINAL_STATUSES.has(job.status)) {
-        cancels.push(cancelJob(workspace, job.id, { graceMs: 5_000 }));
+      if (job.sessionId !== input.session_id || TERMINAL_STATUSES.has(job.status)) continue;
+      targets.push({ stateDir, id: job.id });
+      if (job.pid) {
+        try {
+          process.kill(-job.pid, "SIGTERM"); // first signal now, in case the reaper never starts
+        } catch {
+          // already gone
+        }
       }
     }
   }
-  await Promise.allSettled(cancels);
+  if (!targets.length) return;
+  spawn(process.execPath, [fileURLToPath(import.meta.url), "reap", JSON.stringify(targets)], {
+    detached: true,
+    stdio: "ignore"
+  }).unref();
+}
+
+async function reap(targets) {
+  await Promise.allSettled(
+    targets.map(({ stateDir, id }) => cancelJob(new Workspace(undefined, { stateDir }), id, { graceMs: 5_000 }))
+  );
 }
 
 const mode = process.argv[2];
-const input = readInput();
 try {
-  if (mode === "start") onStart(input);
-  else if (mode === "end") await onEnd(input);
+  if (mode === "reap") await reap(JSON.parse(process.argv[3] ?? "[]"));
+  else if (mode === "start") onStart(readInput());
+  else if (mode === "end") onEnd(readInput());
 } catch (error) {
   // A hook failure must never break the user's session; report and move on.
   process.stderr.write(`agy session hook (${mode}) failed: ${error?.message ?? error}\n`);
