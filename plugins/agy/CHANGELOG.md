@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `/agy:status --wait [--timeout <dur>]`: wait for a job (by default the newest unfinished one) to finish, then show its output.
+
 ## 0.3.0
 
 - Optional review gate (`/agy:setup --enable-review-gate`, per repository, off by default). When Claude ends a turn that changed files, agy reviews that turn's changes, read-only, and can send Claude back to fix real problems, at most twice per turn. Turns without file changes never call agy.

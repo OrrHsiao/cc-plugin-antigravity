@@ -541,6 +541,35 @@ describe("companion end to end (fake agy)", () => {
     }
   });
 
+  test("status --wait waits for a job and shows its output", () => {
+    const jobOf = (res) => res.stdout.match(/job `([^`]+)`/)[1];
+    const statusOf = (id) => JSON.parse(run(["status", id, "--json"]).stdout).status;
+
+    // A specific job.
+    const id = jobOf(run(["task", "--background", "SLEEP_2S then answer"]));
+    const waited = run(["status", id, "--wait"]);
+    assert.equal(waited.code, 0, waited.stderr);
+    assert.match(waited.stdout, /Handled: SLEEP_2S then answer/);
+    // Already finished: returns at once with the output.
+    assert.match(run(["status", id, "--wait"]).stdout, /Handled: SLEEP_2S then answer/);
+
+    // No id: the newest unfinished job of this session wins over a newer one from another session.
+    const mine = { AGY_COMPANION_SESSION_ID: "wait-mine" };
+    jobOf(run(["task", "--background", "SLEEP_2S mine"], { extraEnv: mine }));
+    const other = jobOf(run(["task", "--background", "SLEEP_FOREVER other"], { extraEnv: { AGY_COMPANION_SESSION_ID: "wait-other" } }));
+    assert.match(run(["status", "--wait"], { extraEnv: mine }).stdout, /Handled: SLEEP_2S mine/);
+
+    // Timeout: the job keeps running and the output says how to pick it up.
+    const timedOut = run(["status", other, "--wait", "--timeout", "500ms"]);
+    assert.match(timedOut.stdout, /still working on job/);
+    assert.match(timedOut.stdout, new RegExp(`/agy:status ${other} --wait`));
+    assert.equal(statusOf(other), "running");
+    run(["cancel", other]);
+
+    assert.match(run(["status", "--wait"]).stdout, /No running agy jobs/);
+    assert.equal(run(["status", "--timeout", "5s"]).code, 2, "--timeout without --wait is a usage error");
+  });
+
   test("the review gate cannot be enabled outside a git repository", () => {
     const plain = fs.mkdtempSync(path.join(tmp, "plain-"));
     const res = run(["setup", "--json", "--enable-review-gate"], { cwd: plain });

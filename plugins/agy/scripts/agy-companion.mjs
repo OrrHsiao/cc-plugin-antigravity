@@ -8,7 +8,7 @@
 //          [--model m] [--effort e] [focus text...]
 //   adversarial-review [--background|--wait] [--base ref] [--scope auto|working-tree|branch]
 //                      [--model m] [--effort e] [focus text...]
-//   status [job-id] [--all] [--json]
+//   status [job-id] [--all] [--json] [--wait [--timeout 5m]]
 //   result [job-id]
 //   cancel [job-id]
 //   resume-candidate [--json]
@@ -82,7 +82,7 @@ function stillRunningMessage(job) {
   return [
     `agy is still working on job \`${job.id}\` (${elapsed(job)} so far, ${p.toolCalls ?? 0} tool calls, last: ${p.lastActivity ?? "starting"}).`,
     "It keeps running in the background; nothing was lost.",
-    `Check progress with \`/agy:status ${job.id}\` and fetch the output with \`/agy:result ${job.id}\` once it finishes.`
+    `Wait for it with \`/agy:status ${job.id} --wait\`, or fetch the output later with \`/agy:result ${job.id}\`.`
   ].join("\n");
 }
 
@@ -92,7 +92,7 @@ async function dispatchJob(workspace, kind, request, { background, waitMs }) {
     out(
       [
         `Started agy ${kind} in the background as job \`${job.id}\`.`,
-        `Check progress with \`/agy:status ${job.id}\`; fetch the output with \`/agy:result ${job.id}\`; stop it with \`/agy:cancel ${job.id}\`.`
+        `Check progress with \`/agy:status ${job.id}\`, wait for it with \`/agy:status ${job.id} --wait\`, or stop it with \`/agy:cancel ${job.id}\`.`
       ].join("\n")
     );
     return 0;
@@ -244,10 +244,36 @@ function pickJob(workspace, id, predicate) {
   return workspace.listJobs().find(predicate) ?? null;
 }
 
-function cmdStatus(argv) {
-  const { flags, positionals } = parseArgs(argv, { booleans: ["all", "json"] });
+// --wait: block until the job finishes, then show its output. Without a job id,
+// wait for the newest unfinished job, preferring this Claude session's. Capped
+// below Claude Code's 10-minute shell limit; past that the job keeps running
+// and the caller is told how to pick it up.
+async function waitAndShow(workspace, id, flags) {
+  const waitMs = Math.min(parseDurationMs(flags.timeout) ?? DEFAULT_WAIT_MS, DEFAULT_WAIT_MS);
+  const unfinished = (j) => !TERMINAL_STATUSES.has(j.status);
+  const session = currentSessionId();
+  const jobs = id ? [] : workspace.listJobs();
+  const job = id
+    ? pickJob(workspace, id)
+    : (session && jobs.find((j) => unfinished(j) && j.sessionId === session)) || jobs.find(unfinished) || null;
+  if (!job) return out("No running agy jobs in this workspace. `/agy:result` shows the latest finished one."), 0;
+
+  const finished = unfinished(job) ? await waitForJob(workspace, job.id, waitMs) : job;
+  if (!finished || unfinished(finished)) return out(stillRunningMessage(finished ?? job)), 0;
+  if (flags.json) return out(JSON.stringify(finished, null, 2)), 0;
+  out(
+    readJobResult(workspace, finished.id) ??
+      `Job \`${finished.id}\` ${finished.status}${finished.error ? `: ${finished.error}` : ""} (no output recorded).`
+  );
+  return 0;
+}
+
+async function cmdStatus(argv) {
+  const { flags, positionals } = parseArgs(argv, { booleans: ["all", "json", "wait"], values: ["timeout"] });
   const workspace = new Workspace(process.cwd());
   const id = positionals[0];
+  if (flags.wait) return waitAndShow(workspace, id, flags);
+  if (flags.timeout !== undefined) throw new UsageError("--timeout only applies together with --wait.");
 
   if (id) {
     const job = pickJob(workspace, id);
@@ -265,7 +291,7 @@ function cmdStatus(argv) {
     lines.push(
       TERMINAL_STATUSES.has(job.status)
         ? `\nFetch the output with \`/agy:result ${job.id}\`.`
-        : `\nStill running. Cancel with \`/agy:cancel ${job.id}\`.`
+        : `\nStill running. Wait for it with \`/agy:status ${job.id} --wait\`, or cancel it with \`/agy:cancel ${job.id}\`.`
     );
     return out(lines.join("\n")), 0;
   }
@@ -285,7 +311,7 @@ function cmdStatus(argv) {
       "|---|---|---|---|---|---|---|",
       ...rows,
       "",
-      "`/agy:result <job>` shows a finished job's output; `/agy:cancel <job>` stops a running one."
+      "`/agy:status <job> --wait` waits for a job and shows its output; `/agy:result <job>` shows a finished job's output; `/agy:cancel <job>` stops a running one."
     ].join("\n")
   );
   return 0;

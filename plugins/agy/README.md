@@ -13,7 +13,7 @@ Use [Google Antigravity](https://antigravity.google/product/antigravity-cli)'s C
 | `/agy:review` | Read-only review of your uncommitted changes, or of your branch against its base. Returns findings ordered by severity with `file:line` references. |
 | `/agy:adversarial-review` | Read-only adversarial review that challenges your approach, design tradeoffs, hidden assumptions, and failure modes to find reasons not to ship yet. |
 | `/agy:rescue <task>` | Delegates a task, investigation, or fix to agy through a subagent. agy works in your repo and reports what it changed. |
-| `/agy:status [job]` | Lists running and recent agy jobs for this repository. |
+| `/agy:status [job] [--wait]` | Lists running and recent agy jobs for this repository. With `--wait`, waits for a job to finish and shows its output. |
 | `/agy:result [job]` | Shows the output of a finished job (the latest one by default). |
 | `/agy:cancel [job]` | Stops a running job. |
 | `/agy:setup` | Checks that `agy` is installed and signed in, offers to install it with Homebrew, and turns the review gate on or off. |
@@ -51,6 +51,7 @@ In Claude Code:
 /agy:rescue --read-only explain how the session cache is invalidated
 /agy:rescue --resume now add tests for that fix
 /agy:rescue --background migrate the API client to the new SDK
+/agy:status --wait
 /agy:rescue --model gemini-3.8-flash-high --effort low rename getUser to fetchUser everywhere
 ```
 
@@ -67,6 +68,7 @@ Flags:
 | `--yolo` | rescue | Pass `--dangerously-skip-permissions` to agy. Use it only for tasks you trust. |
 | `--model <slug>`, `--effort <level>` | review, adversarial-review, rescue | Pick an agy model (`agy models` lists them) and reasoning effort. |
 | `--timeout <dur>` | review, adversarial-review, rescue | Hard limit for the agy run, for example `30m`. |
+| `--wait [--timeout <dur>]` | status | Wait for a job (by default the newest unfinished one) to finish, then show its output. Waits up to about 9 minutes, or `--timeout` if shorter. |
 
 ## Review gate (optional)
 
