@@ -1,0 +1,339 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { after, before, describe, test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+import { normalizeArgv, parseArgs, parseDurationMs, splitArgs } from "../plugins/agy/scripts/lib/args.mjs";
+import { rewriteFileLinks } from "../plugins/agy/scripts/lib/render.mjs";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const COMPANION = path.join(HERE, "..", "plugins", "agy", "scripts", "agy-companion.mjs");
+const FAKE_AGY = path.join(HERE, "fake-agy.mjs");
+
+describe("args", () => {
+  test("splitArgs handles quotes and escapes", () => {
+    assert.deepEqual(splitArgs(`--base main "two words" 'single quoted' a\\ b`), ["--base", "main", "two words", "single quoted", "a b"]);
+    assert.deepEqual(splitArgs(`don't stop the user's --base main`), ["don't", "stop", "the", "user's", "--base", "main"]);
+    assert.deepEqual(splitArgs(`--base="feature x" C:\\temp`), ["--base=feature x", "C:\\temp"]);
+  });
+
+  test("normalizeArgv re-splits a single $ARGUMENTS string", () => {
+    assert.deepEqual(normalizeArgv(["--scope branch focus on auth"]), ["--scope", "branch", "focus", "on", "auth"]);
+    assert.deepEqual(normalizeArgv([""]), []);
+    assert.deepEqual(normalizeArgv(["--read-only", "fix it"]), ["--read-only", "fix it"]);
+  });
+
+  test("parseArgs supports optional values and keeps unknown flags as text", () => {
+    const id = "cd145cd7-b4f8-4e74-83fc-1bf3468ad174";
+    assert.deepEqual(parseArgs(["--resume", id, "go"], { optionalValues: { resume: (v) => v === id } }).flags, { resume: id });
+    const bare = parseArgs(["--resume", "keep", "going"], { optionalValues: { resume: (v) => v === id } });
+    assert.equal(bare.flags.resume, true);
+    assert.deepEqual(bare.positionals, ["keep", "going"]);
+    assert.deepEqual(parseArgs(["--frobnicate", "x"], {}).positionals, ["--frobnicate", "x"]);
+    assert.equal(parseArgs(["--model=fast"], { values: ["model"] }).flags.model, "fast");
+  });
+
+  test("stopAtFirstPositional keeps flags inside prose as prose", () => {
+    const spec = { booleans: ["yolo", "read-only"], stopAtFirstPositional: true };
+    const parsed = parseArgs(["--read-only", "explain", "why", "--yolo", "is", "risky"], spec);
+    assert.deepEqual(parsed.flags, { "read-only": true });
+    assert.deepEqual(parsed.positionals, ["explain", "why", "--yolo", "is", "risky"]);
+  });
+
+  test("booleans cannot be switched off inline", () => {
+    assert.throws(() => parseArgs(["--read-only=false"], { booleans: ["read-only"] }), /does not take a value/);
+  });
+
+  test("parseDurationMs", () => {
+    assert.equal(parseDurationMs("90"), 90_000);
+    assert.equal(parseDurationMs("1h30m"), 5_400_000);
+    assert.equal(parseDurationMs("500ms"), 500);
+    assert.equal(parseDurationMs(undefined), null);
+    assert.throws(() => parseDurationMs("soon"));
+  });
+});
+
+describe("render", () => {
+  test("rewriteFileLinks makes workspace-relative path:line references", () => {
+    const root = "/repo";
+    assert.equal(rewriteFileLinks("see [a.js](file:///repo/src/a.js#L10-L12)", root), "see `src/a.js:10-12`");
+    assert.equal(rewriteFileLinks("[the parser](file:///repo/src/p.ts#L5)", root), "the parser (`src/p.ts:5`)");
+    assert.equal(rewriteFileLinks("[x.txt](file:///elsewhere/x.txt)", root), "`/elsewhere/x.txt`");
+    assert.equal(rewriteFileLinks("[x](file:///elsewhere/x.txt)", root), "x (`/elsewhere/x.txt`)");
+    assert.equal(rewriteFileLinks("[my%20file](file:///repo/my%20file.md)", root), "my%20file (`my file.md`)");
+  });
+});
+
+describe("companion end to end (fake agy)", () => {
+  let tmp;
+  let repo;
+  let log;
+  let env;
+
+  const run = (args, { input, cwd = repo, extraEnv = {} } = {}) => {
+    const out = spawnSync(process.execPath, [COMPANION, ...args], {
+      cwd,
+      input,
+      encoding: "utf8",
+      env: { ...env, ...extraEnv },
+      timeout: 60_000
+    });
+    return { code: out.status, stdout: out.stdout, stderr: out.stderr };
+  };
+  const lastCall = () => {
+    const lines = fs.readFileSync(log, "utf8").trim().split("\n");
+    return JSON.parse(lines.at(-1));
+  };
+  const settingsArg = (call) => JSON.parse(call.args[call.args.indexOf("--settings") + 1]);
+  const git = (...args) => spawnSync("git", args, { cwd: repo, encoding: "utf8" });
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  before(() => {
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), "agy-plugin-test-"));
+    repo = path.join(tmp, "repo");
+    fs.mkdirSync(path.join(repo, "src"), { recursive: true });
+    log = path.join(tmp, "calls.jsonl");
+    fs.chmodSync(FAKE_AGY, 0o755);
+    const home = path.join(tmp, "home");
+    fs.mkdirSync(path.join(home, ".gemini", "antigravity-cli"), { recursive: true });
+    fs.writeFileSync(
+      path.join(home, ".gemini", "antigravity-cli", "settings.json"),
+      JSON.stringify({ permissions: { deny: ["read_file(secrets/)"], allow: ["command(git)"] } })
+    );
+    env = {
+      ...process.env,
+      HOME: home,
+      AGY_BIN: FAKE_AGY,
+      AGY_COMPANION_HOME: path.join(tmp, "state"),
+      FAKE_AGY_LOG: log,
+      CLAUDE_PLUGIN_DATA: "/nonexistent/codex-openai-codex"
+    };
+    git("init", "-q");
+    fs.writeFileSync(path.join(repo, "a.js"), "export function f(xs) {\n  let s = 0;\n  for (let i = 0; i < xs.length - 1; i++) s += xs[i];\n  return s;\n}\n");
+    git("add", ".");
+    git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init");
+  });
+
+  after(() => {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
+
+  test("setup reports a ready, signed-in agy", () => {
+    const res = run(["setup", "--json"]);
+    const report = JSON.parse(res.stdout);
+    assert.equal(report.ready, true);
+    assert.equal(report.agy.version, "9.9.9-fake");
+    assert.equal(report.agy.modelCount, 2);
+    assert.ok(report.stateDir.startsWith(path.join(tmp, "state")));
+  });
+
+  test("setup explains how to sign in when agy is not authenticated", () => {
+    const res = run(["setup"], { extraEnv: { FAKE_AGY_UNAUTHENTICATED: "1" } });
+    assert.match(res.stdout, /Sign in once interactively/);
+  });
+
+  test("setup reports a missing agy", () => {
+    const res = run(["setup", "--json"], { extraEnv: { AGY_BIN: path.join(tmp, "no-such-agy") } });
+    const report = JSON.parse(res.stdout);
+    assert.equal(report.ready, false);
+    assert.equal(report.agy.found, false);
+  });
+
+  test("read-only task sends the prompt on stdin with deny rules merged from user settings", () => {
+    const prompt = `Explain "quotes" and $HOME and \`ticks\`\nsecond line`;
+    const res = run(["task", "--read-only"], { input: prompt });
+    assert.equal(res.code, 0, res.stdout + res.stderr);
+    assert.match(res.stdout, /Handled: Explain "quotes" and \$HOME/);
+    assert.match(res.stdout, /`src\/a\.js:10-12`/);
+    const call = lastCall();
+    assert.equal(call.prompt, prompt);
+    assert.ok(call.args.includes("--input-format"));
+    const deny = settingsArg(call).permissions.deny;
+    for (const rule of ["write_file(*)", "command(*)", "mcp(*)", "read_file(secrets/)"]) assert.ok(deny.includes(rule), rule);
+    assert.ok(!deny.includes("read_url(*)"), "read-only tasks may still read the web per user config");
+    assert.ok(!call.args.includes("--dangerously-skip-permissions"));
+  });
+
+  test("write task reports touched files and commands, and respects user permissions", () => {
+    const res = run(["task", "WRITE the fix"]);
+    assert.equal(res.code, 0, res.stdout + res.stderr);
+    assert.match(res.stdout, /\*\*Files changed by agy:\*\* `src\/a\.js`/);
+    assert.match(res.stdout, /\*\*Commands run:\*\* `npm test --silent`/);
+    const call = lastCall();
+    assert.ok(!call.args.includes("--settings"));
+  });
+
+  test("--resume continues the last task conversation; --resume <id> picks one", () => {
+    run(["task", "first"]);
+    const cand = JSON.parse(run(["resume-candidate", "--json"]).stdout);
+    assert.equal(cand.available, true);
+    run(["task", "--resume", "keep going"]);
+    let call = lastCall();
+    assert.equal(call.args[call.args.indexOf("--conversation") + 1], cand.conversationId);
+    assert.equal(call.prompt, "keep going");
+    const other = "99999999-8888-4777-8666-555555555555";
+    run(["task", "--resume", other, "and then"]);
+    call = lastCall();
+    assert.equal(call.args[call.args.indexOf("--conversation") + 1], other);
+  });
+
+  test("--resume with no history is a usage error", () => {
+    const res = run(["task", "--resume", "x"], { extraEnv: { AGY_COMPANION_HOME: path.join(tmp, "empty-state") } });
+    assert.equal(res.code, 2);
+    assert.match(res.stdout, /no previous agy task/);
+  });
+
+  test("denied actions are surfaced with a fix", () => {
+    const res = run(["task", "DENIED please"]);
+    assert.match(res.stdout, /Permission-denied actions:\*\* `command` \(Bash\)/);
+  });
+
+  test("unknown model fails with agy's error and exit 1", () => {
+    const res = run(["task", "--model", "bad-model", "hi"]);
+    assert.equal(res.code, 1);
+    assert.match(res.stdout, /Antigravity run failed:\*\* invalid model selection/);
+  });
+
+  test("usage errors", () => {
+    assert.equal(run(["task", "--effort", "ultra", "x"]).code, 2);
+    assert.equal(run(["task"], { input: "" }).code, 2);
+    assert.equal(run(["task", "--read-only", "--yolo", "x"]).code, 2);
+    assert.equal(run(["nope"]).code, 2);
+  });
+
+  test("review: nothing to review on a clean main", () => {
+    const res = run(["review"]);
+    assert.match(res.stdout, /Nothing to review/);
+  });
+
+  test("review of working tree is read-only, includes untracked files, and renders sorted findings", () => {
+    fs.writeFileSync(path.join(repo, "a.js"), fs.readFileSync(path.join(repo, "a.js"), "utf8").replace("let s = 0", "let s = 1"));
+    fs.writeFileSync(path.join(repo, "new.js"), "export const added = 42;\n");
+    const res = run(["review", "focus on loops"]);
+    assert.equal(res.code, 0, res.stdout + res.stderr);
+    const call = lastCall();
+    assert.ok(call.args.includes("--json-schema"));
+    const deny = settingsArg(call).permissions.deny;
+    for (const rule of ["write_file(*)", "command(*)", "read_url(*)"]) assert.ok(deny.includes(rule), rule);
+    assert.match(call.prompt, /let s = 1/);
+    assert.match(call.prompt, /new file: new\.js\nexport const added = 42;/);
+    assert.match(call.prompt, /User focus \(weight this heavily\): focus on loops/);
+    assert.match(res.stdout, /Verdict:\*\* ⚠️ needs attention/);
+    assert.ok(res.stdout.indexOf("[HIGH] Off by one") < res.stdout.indexOf("[LOW] Minor thing"));
+    assert.match(res.stdout, /`a\.js:3-4` · confidence 0\.90/);
+    assert.match(res.stdout, /See `a\.js:3`\. Do not ship\./);
+    git("checkout", "--", "a.js");
+    fs.rmSync(path.join(repo, "new.js"));
+  });
+
+  test("review --base compares a branch", () => {
+    const main = git("rev-parse", "--abbrev-ref", "HEAD").stdout.trim();
+    git("checkout", "-qb", "feature");
+    fs.writeFileSync(path.join(repo, "b.js"), "export const b = 1;\n");
+    git("add", ".");
+    git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "add b");
+    const res = run(["review", "--base", main]);
+    assert.match(res.stdout, new RegExp(`Antigravity review: feature vs ${main}`));
+    assert.match(lastCall().prompt, /add b/);
+    git("checkout", "-q", main);
+  });
+
+  test("background job: status, cancel, result", async () => {
+    const started = run(["task", "--background", "SLEEP_FOREVER"]);
+    const id = started.stdout.match(/job `([^`]+)`/)[1];
+    let status;
+    for (let i = 0; i < 40; i++) {
+      status = JSON.parse(run(["status", id, "--json"]).stdout);
+      if (status.status === "running" && status.progress?.lastActivity?.startsWith("run_command")) break;
+      await sleep(150);
+    }
+    assert.equal(status.status, "running");
+    const list = run(["status"]).stdout;
+    assert.match(list, new RegExp(`\`${id}\` \\| task \\| running`));
+    const cancel = run(["cancel"]);
+    assert.match(cancel.stdout, new RegExp(`Canceled job \`${id}\``));
+    assert.equal(JSON.parse(run(["status", id, "--json"]).stdout).status, "canceled");
+    assert.match(run(["result", id]).stdout, /Canceled by user/);
+    assert.match(run(["cancel"]).stdout, /No running agy jobs/);
+  });
+
+  test("foreground wait hands off to the background when it runs long", async () => {
+    const res = run(["task", "--wait-timeout", "500ms", "SLEEP_2S then answer"]);
+    assert.match(res.stdout, /still working on job `([^`]+)`/);
+    const id = res.stdout.match(/job `([^`]+)`/)[1];
+    for (let i = 0; i < 40; i++) {
+      if (JSON.parse(run(["status", id, "--json"]).stdout).status === "completed") break;
+      await sleep(150);
+    }
+    assert.match(run(["result", id]).stdout, /Handled: SLEEP_2S then answer/);
+  });
+
+  test("prose that mentions flags is never parsed as flags", () => {
+    const res = run(["task", "investigate why --yolo is unsafe"]);
+    assert.equal(res.code, 0, res.stdout + res.stderr);
+    const call = lastCall();
+    assert.ok(!call.args.includes("--dangerously-skip-permissions"));
+    assert.equal(call.prompt, "investigate why --yolo is unsafe");
+    assert.equal(run(["task", "--read-only=false", "x"]).code, 2);
+  });
+
+  test("review --stdin-args keeps backticks, quotes and $ in the focus text literal", () => {
+    fs.writeFileSync(path.join(repo, "c.js"), "export const c = 3;\n");
+    const focus = 'focus on `parseArgs`, don\'t break $HOME, $& or "quoted" bits';
+    const res = run(["review", "--stdin-args"], { input: `--scope working-tree ${focus}\n` });
+    assert.equal(res.code, 0, res.stdout + res.stderr);
+    assert.ok(lastCall().prompt.includes(`User focus (weight this heavily): ${focus}\n`), lastCall().prompt.slice(0, 600));
+    fs.rmSync(path.join(repo, "c.js"));
+  });
+
+  test("review does not follow untracked symlinks out of the repository", () => {
+    const secret = path.join(tmp, "secret.txt");
+    fs.writeFileSync(secret, "TOP_SECRET_VALUE\n");
+    fs.symlinkSync(secret, path.join(repo, "link.txt"));
+    run(["review"]);
+    const prompt = lastCall().prompt;
+    assert.ok(!prompt.includes("TOP_SECRET_VALUE"));
+    assert.match(prompt, /link\.txt \(symlink, not inlined\)/);
+    fs.rmSync(path.join(repo, "link.txt"));
+  });
+
+  test("restricted runs fail closed when the user's agy settings cannot be parsed", () => {
+    const home = path.join(tmp, "bad-home");
+    fs.mkdirSync(path.join(home, ".gemini", "antigravity-cli"), { recursive: true });
+    const file = path.join(home, ".gemini", "antigravity-cli", "settings.json");
+    fs.writeFileSync(file, "{ not json");
+    const before = fs.readFileSync(log, "utf8").length;
+    const res = run(["task", "--read-only", "x"], { extraEnv: { HOME: home } });
+    assert.equal(res.code, 1);
+    assert.match(res.stdout, /refusing to run a restricted agy session/);
+    assert.equal(fs.readFileSync(log, "utf8").length, before, "agy must not be started");
+    // JSONC with comments and trailing commas is accepted and its rules kept
+    fs.writeFileSync(file, '{\n  // mine\n  "permissions": { "deny": ["read_file(.env)",], /* x */ },\n}\n');
+    assert.equal(run(["task", "--read-only", "x"], { extraEnv: { HOME: home } }).code, 0);
+    assert.ok(settingsArg(lastCall()).permissions.deny.includes("read_file(.env)"));
+  });
+
+  test("a running job whose pid is not our worker is reconciled as failed", () => {
+    const state = JSON.parse(run(["setup", "--json"]).stdout).stateDir;
+    const id = "task-20000101-000000-dead";
+    const dir = path.join(state, "jobs", id);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "request.json"), "{}");
+    fs.writeFileSync(
+      path.join(dir, "job.json"),
+      JSON.stringify({ id, kind: "task", status: "running", pid: process.pid, createdAt: "2000-01-01T00:00:00.000Z", summary: "x", progress: {} })
+    );
+    const job = JSON.parse(run(["status", id, "--json"]).stdout);
+    assert.equal(job.status, "failed");
+    assert.match(job.error, /exited without recording/);
+    assert.match(run(["cancel", id]).stdout, /already failed/);
+  });
+
+  test("state ignores another plugin's CLAUDE_PLUGIN_DATA", () => {
+    const report = JSON.parse(run(["setup", "--json"], { extraEnv: { AGY_COMPANION_HOME: "" } }).stdout);
+    assert.ok(!report.stateDir.includes("codex-openai-codex"), report.stateDir);
+  });
+});

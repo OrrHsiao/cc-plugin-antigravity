@@ -1,0 +1,24 @@
+{
+  "name": "agy-plugin-cc",
+  "owner": {
+    "name": "OrrHsiao",
+    "url": "https://github.com/OrrHsiao"
+  },
+  "metadata": {
+    "description": "Unofficial plugin for using Google Antigravity (agy CLI) from Claude Code to review code and delegate tasks.",
+    "version": "0.1.0"
+  },
+  "plugins": [
+    {
+      "name": "agy",
+      "description": "Unofficial: use Google Antigravity (agy CLI) from Claude Code to review code or delegate tasks.",
+      "version": "0.1.0",
+      "author": {
+        "name": "OrrHsiao"
+      },
+      "source": "./plugins/agy",
+      "category": "development",
+      "keywords": ["antigravity", "agy", "gemini", "code-review", "delegation"]
+    }
+  ]
+}

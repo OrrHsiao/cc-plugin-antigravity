@@ -1,0 +1,12 @@
+{
+  "name": "agy-plugin-cc",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Unofficial Claude Code plugin for Google Antigravity (agy CLI).",
+  "type": "module",
+  "license": "MIT",
+  "engines": { "node": ">=18" },
+  "scripts": {
+    "test": "node --test tests/*.test.mjs"
+  }
+}
