@@ -1,6 +1,6 @@
 {
   "name": "agy",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Unofficial: use Google Antigravity (agy CLI) from Claude Code to review code or delegate tasks.",
   "author": {
     "name": "OrrHsiao",
@@ -9,5 +9,7 @@
   "homepage": "https://github.com/OrrHsiao/cc-plugin-antigravity",
   "repository": "https://github.com/OrrHsiao/cc-plugin-antigravity",
   "license": "MIT",
+  "icon": "./.claude-plugin/icon.png",
+  "supportUrl": "https://github.com/OrrHsiao/cc-plugin-antigravity/issues",
   "keywords": ["antigravity", "agy", "gemini", "code-review", "delegation"]
 }

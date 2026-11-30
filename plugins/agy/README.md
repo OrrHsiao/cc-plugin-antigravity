@@ -1,7 +1,5 @@
 # agy for Claude Code
 
-<img src=".claude-plugin/icon.png" alt="" width="96" align="right">
-
 Use [Google Antigravity](https://antigravity.google/product/antigravity-cli)'s CLI (`agy`) from inside Claude Code. Get a second-opinion code review from a different model, or hand a task to agy and keep working.
 
 > **Unofficial.** This is a community plugin. It is not affiliated with or endorsed by Google or Anthropic. Antigravity is a trademark of Google LLC.
@@ -22,7 +20,7 @@ Claude can also use the `agy-rescue` subagent on its own when it is stuck or wan
 
 ## Requirements
 
-- Claude Code
+- Claude Code. The plugin drives a CLI installed on your machine, so other Claude apps are not supported.
 - Node.js 18 or newer
 - The Antigravity CLI (`agy`), signed in. Install it with `brew install --cask antigravity-cli` or from the [product page](https://antigravity.google/product/antigravity-cli), then run `agy` once to sign in.
 
@@ -103,6 +101,22 @@ All commands go through one zero-dependency Node script, `scripts/agy-companion.
 - When the plugin restricts a run, it carries over your own `deny` and `ask` rules from `~/.gemini/antigravity-cli/settings.json`, so a restricted run is never looser than your configuration.
 
 **State** (jobs, results, recent conversations per repository) is kept in `~/.cache/cc-plugin-antigravity`. Set `AGY_COMPANION_HOME` to put it somewhere else. Set `AGY_BIN` to use an `agy` that is not on your `PATH`.
+
+## Data and privacy
+
+The plugin makes no network requests of its own. It runs the `agy` CLI on your machine, and agy sends what it is given to Google's Antigravity service, under your Google account and Google's terms:
+
+- **Reviews** (`/agy:review`, `/agy:adversarial-review`): the diff under review, any focus text you add, and the workspace path. agy can also read other files in the repository during the review.
+- **Tasks** (`/agy:rescue` and the `agy-rescue` subagent): the task description Claude writes for agy. agy then reads files in your repository and, unless the run is restricted, edits them and runs commands.
+- **Review gate**, only in repositories where you turn it on: after each turn that changed files, that turn's diff and Claude's last message for the turn. This is sent automatically, without a command.
+
+On your machine:
+
+- Job records, agy's output, and recent conversation ids are kept in `~/.cache/cc-plugin-antigravity` (or `AGY_COMPANION_HOME`). Each repository keeps its 30 most recent jobs, and older finished jobs are deleted. Delete the directory to remove all of it.
+- The plugin reads `~/.gemini/antigravity-cli/settings.json` only to carry your `deny` and `ask` rules into restricted runs. It never writes to it.
+- Session hooks export the Claude Code session id to the session's shell environment (`AGY_COMPANION_SESSION_ID`), cancel the session's unfinished agy jobs when it ends, and, with the review gate on, snapshot the working tree through a throwaway git index.
+- `/agy:setup` runs `brew install --cask antigravity-cli` only if you pick that option when it asks.
+- `--yolo` turns off agy's own permission checks for that run. Nothing in the plugin changes Claude Code's permission settings.
 
 ## Development
 
