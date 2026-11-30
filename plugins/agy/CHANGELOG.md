@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.1
+
+- README: a "Data and privacy" section listing what agy is sent and what the plugin keeps on your machine, and a note that the plugin is for Claude Code only.
+- `plugin.json`: `icon` and `supportUrl` for directory listings.
+
 ## 0.4.0
 
 - `/agy:status --wait [--timeout <dur>]`: wait for a job (by default the newest unfinished one) to finish, then show its output.
